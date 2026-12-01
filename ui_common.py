@@ -57,6 +57,7 @@ class RoundedButton(tk.Canvas):
         self.height = height
         self.font_size = font_size
         self._state = "normal"
+        self._enabled = True
         self._pieces = round_rect(self, 1, 1, width - 1, height - 1, r=8,
                                   fill=self._fill(), outline="")
         self._label = self.create_text(width // 2, height // 2,
@@ -66,9 +67,9 @@ class RoundedButton(tk.Canvas):
         self.bind("<Leave>", lambda e: self._set("normal"))
         self.bind("<ButtonPress-1>", lambda e: self._set("pressed"))
         self.bind("<ButtonRelease-1>", self._release)
-        for item in self._pieces + [self._label]:
-            self.tag_bind(item, "<ButtonPress-1>", lambda e: self._set("pressed"))
-            self.tag_bind(item, "<ButtonRelease-1>", self._release)
+        # Los eventos sobre los items del canvas ya se propagan al canvas.
+        # Enlazarlos aquí también hacía que el comando se ejecutara dos veces
+        # (diálogos dobles, cambio de tema que se deshacía solo...).
 
     def _fill(self):
         c = self.theme.c if self.theme else {}
@@ -85,12 +86,14 @@ class RoundedButton(tk.Canvas):
         return c.get("accent_text", "#FFFFFF") if self.accent else c.get("text", "#1B1B1B")
 
     def _set(self, state):
-        if state == self._state:
+        if not getattr(self, "_enabled", True) or state == self._state:
             return
         self._state = state
         self._refresh()
 
     def _release(self, event):
+        if not self._enabled:
+            return
         self._set("hover")
         if self.command:
             self.command()

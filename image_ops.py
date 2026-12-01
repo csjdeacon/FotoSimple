@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import random
-from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageFilter, ImageOps, ImageStat
 
 EXIF_ORIENTATION = 274
 RESAMPLE = {

@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import os
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import colorchooser, filedialog, messagebox, ttk
 
 from PIL import Image, ImageTk
 
+import drawing_ops
 import image_ops
 from theme import FONT
 from ui_common import (RoundedButton, ScrollableFrame, ToolTip, format_size,
-                       show_toast)
+                       list_images, show_toast)
 
 DEFAULT_ADJ = {
     "brightness": 0, "contrast": 0, "gamma": 1.0, "saturation": 0,
@@ -41,6 +42,7 @@ class Editor(ttk.Frame):
         self.theme = app.theme
         self.base = None            # imagen confirmada
         self.path = None
+        self.current_folder = None
         self.adj = dict(DEFAULT_ADJ)
         self.history: list[Image.Image] = []
         self.hindex = -1
@@ -92,8 +94,14 @@ class Editor(ttk.Frame):
         left = ttk.Frame(body, style="Surface.TFrame", width=180)
         ttk.Label(left, text="HERRAMIENTAS", style="Sub.TLabel").pack(anchor="w", padx=14, pady=(12, 8))
         self.cat_buttons = {}
-        for key, label, icon in [("adjust", "Ajustes", "◐"), ("geometry", "Geometría", "◇"),
-                                 ("effects", "Efectos", "✦")]:
+        categories = [
+            ("adjust", "Ajustes", "◐"),
+            ("geometry", "Geometría", "◇"),
+            ("effects", "Efectos", "✦"),
+            ("text", "Añadir texto", "T"),
+            ("lines", "Líneas y flechas", "↔"),
+        ]
+        for key, label, icon in categories:
             b = tk.Frame(left, bg=c["surface"], cursor="hand2")
             b.pack(fill="x", padx=8, pady=2)
             lbl = tk.Label(b, text=f"  {icon}   {label}", bg=c["surface"], fg=c["text"],
@@ -102,8 +110,20 @@ class Editor(ttk.Frame):
             b.bind("<Button-1>", lambda e, k=key: self.set_category(k))
             lbl.bind("<Button-1>", lambda e, k=key: self.set_category(k))
             self.cat_buttons[key] = (b, lbl)
-        ttk.Separator(left, orient="horizontal").pack(fill="x", padx=12, pady=12)
-        ttk.Label(left, text="Information", style="Sub.TLabel").pack(anchor="w", padx=14)
+
+        ttk.Separator(left, orient="horizontal").pack(fill="x", padx=12, pady=10)
+        ttk.Label(left, text="IMÁGENES DE LA CARPETA", style="Sub.TLabel").pack(
+            anchor="w", padx=14)
+        self.folder_label = ttk.Label(left, text="Sin carpeta", style="Surface.TLabel")
+        self.folder_label.pack(anchor="w", padx=14, pady=(2, 4))
+        self.file_tree = ttk.Treeview(left, show="tree", height=7)
+        self.file_tree.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self.file_tree.bind("<Double-Button-1>", self.on_file_tree_double)
+        self.file_tree.bind("<MouseWheel>",
+                            lambda e: self.file_tree.yview_scroll(-1 * (e.delta // 120), "units"))
+
+        ttk.Separator(left, orient="horizontal").pack(fill="x", padx=12, pady=(4, 10))
+        ttk.Label(left, text="INFORMACIÓN", style="Sub.TLabel").pack(anchor="w", padx=14)
         self.info_label = tk.Label(left, text="Sin imagen", bg=c["surface"], fg=c["subtext"],
                                    font=(FONT, 8), justify="left", wraplength=160, anchor="w")
         self.info_label.pack(fill="x", padx=14, pady=(4, 10))
@@ -112,6 +132,7 @@ class Editor(ttk.Frame):
         # --- Lienzo central ---
         center = ttk.Frame(body, style="Surface.TFrame")
         holder = tk.Frame(center, bg=c["canvas"])
+        self.canvas_holder = holder
         holder.pack(fill="both", expand=True, padx=8, pady=8)
         self.canvas = tk.Canvas(holder, bg=c["canvas"], highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
@@ -154,6 +175,10 @@ class Editor(ttk.Frame):
             self._build_adjust_panel()
         elif key == "geometry":
             self._build_geometry_panel()
+        elif key == "text":
+            self._build_text_panel()
+        elif key == "lines":
+            self._build_lines_panel()
         else:
             self._build_effects_panel()
 
@@ -263,6 +288,34 @@ class Editor(ttk.Frame):
             b = RoundedButton(grid, name, lambda f=fn, n=name: self.apply_effect(f, n),
                               width=114, height=32, theme=self.theme, font_size=8)
             b.grid(row=i // 2, column=i % 2, padx=3, pady=3)
+
+    def _build_text_panel(self):
+        self._section("AÑADIR TEXTO")
+        ttk.Label(self.panel,
+                  text="Escribe un texto y elige fuente, tamaño y estilo.\n"
+                       "Puedes colocarlo en cualquier punto de la imagen.",
+                  style="Sub.TLabel", wraplength=240, justify="left").pack(
+            anchor="w", padx=14, pady=(0, 10))
+        RoundedButton(self.panel, "✎  Añadir texto...", self.open_text_dialog,
+                      width=236, height=34, theme=self.theme, accent=True,
+                      font_size=9).pack(padx=12, pady=4)
+        ttk.Label(self.panel, text="Fuentes instaladas en Windows, negrita,\n"
+                                   "cursiva y subrayado incluidos.",
+                  style="Sub.TLabel", wraplength=236).pack(anchor="w", padx=14, pady=(8, 16))
+
+    def _build_lines_panel(self):
+        self._section("LÍNEAS Y FLECHAS")
+        ttk.Label(self.panel,
+                  text="Dibuja una línea con punta de flecha en un extremo\n"
+                       "o en ambos. Elige color, grosor y tamaño.",
+                  style="Sub.TLabel", wraplength=240, justify="left").pack(
+            anchor="w", padx=14, pady=(0, 10))
+        RoundedButton(self.panel, "↔  Dibujar línea...", self.open_line_dialog,
+                      width=236, height=34, theme=self.theme, accent=True,
+                      font_size=9).pack(padx=12, pady=4)
+        ttk.Label(self.panel, text="Coordenadas en píxeles sobre la imagen\n"
+                                   "original (origen arriba-izquierda).",
+                  style="Sub.TLabel", wraplength=236).pack(anchor="w", padx=14, pady=(8, 16))
 
     # ---------------- Sliders / ajustes ----------------
     def _on_slider(self, key, value, label, fmt):
@@ -518,6 +571,34 @@ class Editor(ttk.Frame):
         self.set_status("Rehecho")
 
     # ---------------- Imagen / archivo ----------------
+    def sync_folder(self, folder):
+        """Muestra en el editor las imágenes de la carpeta activa del explorador."""
+        self.current_folder = folder
+        if folder:
+            name = os.path.basename(folder.rstrip("\\/")) or folder
+            self.folder_label.configure(text=name)
+        else:
+            self.folder_label.configure(text="Sin carpeta")
+        self.file_tree.delete(*self.file_tree.get_children())
+        if folder:
+            for path in list_images(folder):
+                self.file_tree.insert("", "end", text=os.path.basename(path),
+                                      values=(path,), tags=("img",))
+        if self.path:
+            for item in self.file_tree.get_children():
+                if self.file_tree.item(item, "values")[0] == self.path:
+                    self.file_tree.selection_set(item)
+                    self.file_tree.see(item)
+                    break
+
+    def on_file_tree_double(self, event):
+        item = self.file_tree.identify_row(event.y)
+        if not item:
+            return
+        values = self.file_tree.item(item, "values")
+        if values:
+            self.load_image(values[0])
+
     def load_image(self, path):
         try:
             img = image_ops.load(path)
@@ -525,6 +606,7 @@ class Editor(ttk.Frame):
             messagebox.showerror("FotoSimple", f"No se pudo abrir:\n{path}\n\n{exc}", parent=self)
             return
         self.path = path
+        self.current_folder = os.path.dirname(path) or self.current_folder
         self.base = img
         self.history = [img.copy()]
         self.hindex = 0
@@ -536,11 +618,14 @@ class Editor(ttk.Frame):
         self._update_buttons()
         self._update_info()
         self.set_status(f"Abierto: {os.path.basename(path)}")
+        if hasattr(self.app, "on_folder_changed"):
+            self.app.on_folder_changed(self.current_folder)
         self.app.notebook.select(1)
 
     def choose_file(self):
         path = filedialog.askopenfilename(
             title="Abrir imagen", parent=self,
+            initialdir=self.current_folder or os.path.expanduser("~"),
             filetypes=[("Imágenes", "*.jpg *.jpeg *.png *.bmp *.gif *.tif *.tiff *.webp"),
                        ("Todos los archivos", "*.*")])
         if path:
@@ -683,6 +768,271 @@ class Editor(ttk.Frame):
         self.pan_y = py + event.y - sy
         self.display()
 
+    # ---------------- Texto y líneas ----------------
+    def _require_image(self):
+        if self.base is None:
+            show_toast(self.winfo_toplevel(), "Abre una imagen primero", self.theme)
+            return False
+        return True
+
+    def _color_button(self, parent, holder):
+        c = self.theme.c
+        def choose():
+            rgb, _hexv = colorchooser.askcolor(
+                initialcolor=holder["color"], parent=parent.winfo_toplevel())
+            if rgb:
+                holder["color"] = tuple(int(v) for v in rgb)
+                swatch.configure(text=f"Color  RGB{holder['color']}",
+                                 bg="#%02X%02X%02X" % holder["color"],
+                                 fg="#FFFFFF" if sum(holder["color"]) < 380 else "#000000")
+            holder.get("on_change", lambda: None)()
+        swatch = tk.Button(parent, text="Color  RGB" + str(holder["color"]),
+                           bg="#%02X%02X%02X" % holder["color"],
+                           fg="#FFFFFF" if sum(holder["color"]) < 380 else "#000000",
+                           relief="flat", command=choose, cursor="hand2")
+        return swatch, choose
+
+    def open_text_dialog(self):
+        if not self._require_image():
+            return
+        c = self.theme.c
+        families = drawing_ops.font_families()
+        default_font = "Segoe UI" if "Segoe UI" in families else (families[0] if families else "Segoe UI")
+
+        dlg = tk.Toplevel(self.winfo_toplevel())
+        dlg.title("Añadir texto")
+        dlg.transient(self.winfo_toplevel())
+        dlg.grab_set()
+        dlg.resizable(False, False)
+        dlg.configure(bg=c["surface"])
+        pad = ttk.Frame(dlg, padding=14)
+        pad.pack(fill="both", expand=True)
+
+        tk.Label(pad, text="Texto", bg=c["surface"], fg=c["text"],
+                 font=(FONT, 9)).pack(anchor="w")
+        text_entry = ttk.Entry(pad, width=42)
+        text_entry.insert(0, "Tu texto")
+        text_entry.pack(fill="x", pady=(2, 8))
+
+        row1 = ttk.Frame(pad)
+        row1.pack(fill="x", pady=3)
+        ttk.Label(row1, text="Fuente", style="Sub.TLabel").pack(side="left")
+        font_combo = ttk.Combobox(row1, values=families, state="readonly", width=28)
+        font_combo.set(default_font)
+        font_combo.pack(side="left", padx=6)
+        ttk.Label(row1, text="Tamaño", style="Sub.TLabel").pack(side="left")
+        size_entry = ttk.Entry(row1, width=6)
+        size_entry.insert(0, "36")
+        size_entry.pack(side="left", padx=6)
+
+        styles = ttk.Frame(pad)
+        styles.pack(fill="x", pady=5)
+        bold_var = tk.BooleanVar(value=False)
+        italic_var = tk.BooleanVar(value=False)
+        underline_var = tk.BooleanVar(value=False)
+        shadow_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(styles, text="Negrita", variable=bold_var).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(styles, text="Cursiva", variable=italic_var).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(styles, text="Subrayado", variable=underline_var).pack(side="left", padx=(0, 10))
+        ttk.Checkbutton(styles, text="Sombra", variable=shadow_var).pack(side="left")
+
+        holder = {"color": (255, 255, 255), "photo": None, "after": None}
+        swatch, _ = self._color_button(pad, holder)
+        swatch.pack(anchor="w", pady=(4, 6))
+
+        pos = ttk.Frame(pad)
+        pos.pack(fill="x", pady=3)
+        ttk.Label(pos, text="X", style="Sub.TLabel").pack(side="left")
+        x_entry = ttk.Entry(pos, width=7)
+        x_entry.insert(0, str(self.base.width // 3))
+        x_entry.pack(side="left", padx=4)
+        ttk.Label(pos, text="Y", style="Sub.TLabel").pack(side="left", padx=(8, 0))
+        y_entry = ttk.Entry(pos, width=7)
+        y_entry.insert(0, str(self.base.height // 2))
+        y_entry.pack(side="left", padx=4)
+
+        def center_text():
+            approx = max(20, int(len(text_entry.get()) * int(size_entry.get() or 36) * 0.55))
+            x_entry.delete(0, "end")
+            x_entry.insert(0, str(max(0, (self.base.width - approx) // 2)))
+            y_entry.delete(0, "end")
+            y_entry.insert(0, str(max(0, (self.base.height - int(size_entry.get() or 36)) // 2)))
+            schedule_preview()
+
+        ttk.Button(pos, text="Centrar", command=center_text).pack(side="left", padx=(10, 0))
+
+        preview = tk.Canvas(pad, width=300, height=92, bg=c["canvas"],
+                            highlightthickness=1, highlightbackground=c["border"])
+        preview.pack(pady=(10, 4))
+
+        def refresh_preview():
+            holder["after"] = None
+            try:
+                size = max(4, int(size_entry.get()))
+                x, y = int(float(x_entry.get())), int(float(y_entry.get()))
+            except ValueError:
+                return
+            sx, sy = 300 / max(1, self.base.width), 92 / max(1, self.base.height)
+            small = Image.new("RGB", (300, 92), c["canvas"])
+            try:
+                rendered = drawing_ops.add_text(
+                    small, text_entry.get(), font_combo.get(), max(8, int(size * min(sx, sy))),
+                    holder["color"], bold_var.get(), italic_var.get(),
+                    underline_var.get(), int(x * sx), int(y * sy), shadow_var.get())
+                holder["photo"] = ImageTk.PhotoImage(rendered)
+                preview.delete("all")
+                preview.create_image(0, 0, image=holder["photo"], anchor="nw")
+            except Exception:
+                pass
+
+        def schedule_preview():
+            if holder["after"]:
+                dlg.after_cancel(holder["after"])
+            holder["after"] = dlg.after(130, refresh_preview)
+
+        holder["on_change"] = schedule_preview
+        for widget in (text_entry, size_entry, x_entry, y_entry):
+            widget.bind("<KeyRelease>", lambda e: schedule_preview())
+        font_combo.bind("<<ComboboxSelected>>", lambda e: schedule_preview())
+        for var in (bold_var, italic_var, underline_var, shadow_var):
+            var.trace_add("write", lambda *_: schedule_preview())
+
+        def confirm():
+            try:
+                size = max(1, int(size_entry.get()))
+                x, y = int(float(x_entry.get())), int(float(y_entry.get()))
+            except ValueError:
+                messagebox.showerror("FotoSimple", "Tamaño y coordenadas deben ser números.",
+                                     parent=dlg)
+                return
+            text = text_entry.get()
+            out = drawing_ops.add_text(self.base, text, font_combo.get(), size,
+                                       holder["color"], bold_var.get(), italic_var.get(),
+                                       underline_var.get(), x, y, shadow_var.get())
+            dlg.destroy()
+            self.commit(out, f"Texto: {text[:24]}")
+
+        actions = ttk.Frame(pad)
+        actions.pack(fill="x", pady=(10, 0))
+        RoundedButton(actions, "Aplicar", confirm, width=110, height=30,
+                      theme=self.theme, accent=True).pack(side="left", padx=(0, 6))
+        RoundedButton(actions, "Cancelar", dlg.destroy, width=110, height=30,
+                      theme=self.theme).pack(side="left")
+
+        dlg.update_idletasks()
+        refresh_preview()
+        dlg.wait_window()
+
+    def open_line_dialog(self):
+        if not self._require_image():
+            return
+        c = self.theme.c
+        dlg = tk.Toplevel(self.winfo_toplevel())
+        dlg.title("Líneas y flechas")
+        dlg.transient(self.winfo_toplevel())
+        dlg.grab_set()
+        dlg.resizable(False, False)
+        dlg.configure(bg=c["surface"])
+        pad = ttk.Frame(dlg, padding=14)
+        pad.pack(fill="both", expand=True)
+
+        holder = {"color": (230, 70, 50), "photo": None, "after": None}
+        coords = ttk.LabelFrame(pad, text="Coordenadas (px)", padding=8)
+        coords.pack(fill="x")
+        entries = {}
+        defaults = {
+            "x1": int(self.base.width * 0.20), "y1": int(self.base.height * 0.50),
+            "x2": int(self.base.width * 0.80), "y2": int(self.base.height * 0.50),
+        }
+        for i, key in enumerate(("x1", "y1", "x2", "y2")):
+            ttk.Label(coords, text=key.upper()).grid(row=0, column=i * 2, padx=(4, 2))
+            e = ttk.Entry(coords, width=7)
+            e.insert(0, str(defaults[key]))
+            e.grid(row=0, column=i * 2 + 1, padx=(0, 8))
+            entries[key] = e
+
+        opts = ttk.Frame(pad)
+        opts.pack(fill="x", pady=8)
+        ttk.Label(opts, text="Grosor", style="Sub.TLabel").pack(side="left")
+        width_entry = ttk.Entry(opts, width=5)
+        width_entry.insert(0, "4")
+        width_entry.pack(side="left", padx=4)
+        ttk.Label(opts, text="Flecha", style="Sub.TLabel").pack(side="left", padx=(10, 2))
+        arrow_size_entry = ttk.Entry(opts, width=5)
+        arrow_size_entry.insert(0, "18")
+        arrow_size_entry.pack(side="left", padx=4)
+
+        flags = ttk.Frame(pad)
+        flags.pack(fill="x", pady=3)
+        start_var = tk.BooleanVar(value=False)
+        end_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(flags, text="Flecha al inicio", variable=start_var).pack(side="left", padx=(0, 14))
+        ttk.Checkbutton(flags, text="Flecha al final", variable=end_var).pack(side="left")
+
+        swatch, _ = self._color_button(pad, holder)
+        swatch.pack(anchor="w", pady=6)
+        preview = tk.Canvas(pad, width=300, height=92, bg=c["canvas"],
+                            highlightthickness=1, highlightbackground=c["border"])
+        preview.pack(pady=(6, 4))
+
+        def refresh_preview():
+            holder["after"] = None
+            try:
+                vals = [int(float(entries[k].get())) for k in ("x1", "y1", "x2", "y2")]
+                width = max(1, int(width_entry.get()))
+                arrow_size = max(6, int(arrow_size_entry.get()))
+            except ValueError:
+                return
+            sx, sy = 300 / max(1, self.base.width), 92 / max(1, self.base.height)
+            pts = [vals[0] * sx, vals[1] * sy, vals[2] * sx, vals[3] * sy]
+            small = Image.new("RGB", (300, 92), c["canvas"])
+            try:
+                rendered = drawing_ops.draw_line(small, *pts, holder["color"],
+                                                 max(1, int(width * min(sx, sy)) + 1),
+                                                 start_var.get(), end_var.get(),
+                                                 max(6, int(arrow_size * min(sx, sy))))
+                holder["photo"] = ImageTk.PhotoImage(rendered)
+                preview.delete("all")
+                preview.create_image(0, 0, image=holder["photo"], anchor="nw")
+            except Exception:
+                pass
+
+        def schedule_preview():
+            if holder["after"]:
+                dlg.after_cancel(holder["after"])
+            holder["after"] = dlg.after(130, refresh_preview)
+
+        holder["on_change"] = schedule_preview
+        for e in list(entries.values()) + [width_entry, arrow_size_entry]:
+            e.bind("<KeyRelease>", lambda ev: schedule_preview())
+        for var in (start_var, end_var):
+            var.trace_add("write", lambda *_: schedule_preview())
+
+        def confirm():
+            try:
+                vals = [int(float(entries[k].get())) for k in ("x1", "y1", "x2", "y2")]
+                width = max(1, int(width_entry.get()))
+                arrow_size = max(6, int(arrow_size_entry.get()))
+            except ValueError:
+                messagebox.showerror("FotoSimple", "Coordenadas y tamaños deben ser números.",
+                                     parent=dlg)
+                return
+            out = drawing_ops.draw_line(self.base, *vals, holder["color"], width,
+                                        start_var.get(), end_var.get(), arrow_size)
+            dlg.destroy()
+            self.commit(out, "Línea añadida")
+
+        actions = ttk.Frame(pad)
+        actions.pack(fill="x", pady=(10, 0))
+        RoundedButton(actions, "Aplicar", confirm, width=110, height=30,
+                      theme=self.theme, accent=True).pack(side="left", padx=(0, 6))
+        RoundedButton(actions, "Cancelar", dlg.destroy, width=110, height=30,
+                      theme=self.theme).pack(side="left")
+
+        dlg.update_idletasks()
+        refresh_preview()
+        dlg.wait_window()
+
     # ---------------- Utilidades ----------------
     def _update_buttons(self):
         state_ok = self.base is not None
@@ -709,6 +1059,7 @@ class Editor(ttk.Frame):
 
     def refresh_theme(self):
         c = self.theme.c
+        self.canvas_holder.configure(bg=c["canvas"])
         self.canvas.configure(bg=c["canvas"])
         self.info_label.configure(bg=c["surface"], fg=c["subtext"])
         for b in self.buttons.values():

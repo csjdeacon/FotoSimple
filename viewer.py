@@ -1,7 +1,10 @@
 """Explorador de imágenes, vista preliminar, visor a pantalla completa y diapositivas."""
 from __future__ import annotations
 
+import datetime
+import json
 import os
+import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -10,7 +13,7 @@ from PIL import Image, ImageTk
 import image_ops
 from theme import FONT
 from ui_common import (RoundedButton, ToolTip, format_size, list_images,
-                       show_toast)
+                       natural_key, show_toast)
 
 
 class ThumbnailGrid(tk.Canvas):
@@ -24,6 +27,7 @@ class ThumbnailGrid(tk.Canvas):
         self.paths: list[str] = []
         self.images: list = []
         self.selected = -1
+        self.view_mode = "icons"
         self.cell_w = 148
         self.cell_h = 138
         self.cols = 1
@@ -39,7 +43,12 @@ class ThumbnailGrid(tk.Canvas):
     def _on_configure(self, event):
         if event.width < 10:
             return
-        self.cols = max(1, event.width // self.cell_w)
+        if self.view_mode == "list":
+            self.cols = 1
+            self.cell_w = event.width
+        else:
+            self.cell_w = 148
+            self.cols = max(1, event.width // self.cell_w)
         self.redraw()
 
     def _on_wheel(self, event):
@@ -49,14 +58,41 @@ class ThumbnailGrid(tk.Canvas):
         self.paths = list(paths)
         self.images = []
         self.selected = -1
+        thumb_size = (34, 34) if self.view_mode == "list" else (120, 100)
         for path in self.paths:
             try:
                 img = image_ops.load(path)
-                t = image_ops.thumb(img, (120, 100))
+                t = image_ops.thumb(img, thumb_size)
                 self.images.append(ImageTk.PhotoImage(t))
             except Exception:
                 self.images.append(None)
         self.yview_moveto(0)
+        self.redraw()
+
+    def set_view_mode(self, mode):
+        """'icons' = miniaturas grandes; 'list' = lista con nombre completo."""
+        if mode == self.view_mode:
+            return
+        self.view_mode = mode
+        if mode == "list":
+            self.cell_w = max(200, self.winfo_width() or 300)
+            self.cell_h = 48
+            self.cols = 1
+        else:
+            self.cell_w = 148
+            self.cell_h = 138
+            self.cols = max(1, max(10, self.winfo_width() or 300) // self.cell_w)
+        thumb_size = (34, 34) if mode == "list" else (120, 100)
+        prev_selected = self.selected
+        self.images = []
+        for path in self.paths:
+            try:
+                img = image_ops.load(path)
+                t = image_ops.thumb(img, thumb_size)
+                self.images.append(ImageTk.PhotoImage(t))
+            except Exception:
+                self.images.append(None)
+        self.selected = prev_selected if 0 <= prev_selected < len(self.paths) else -1
         self.redraw()
 
     def redraw(self):
@@ -68,6 +104,33 @@ class ThumbnailGrid(tk.Canvas):
                              text="No hay imágenes en esta carpeta",
                              fill=c["subtext"], font=(FONT, 10))
             return
+        if self.view_mode == "list":
+            self.configure(scrollregion=(0, 0, self.cell_w,
+                                         len(self.paths) * self.cell_h + 10))
+            for i, photo in enumerate(self.images):
+                y = i * self.cell_h
+                if i == self.selected:
+                    self.create_rectangle(2, y + 1, self.cell_w - 2, y + self.cell_h - 1,
+                                          fill=c["selected"], outline=c["accent"])
+                if photo is not None:
+                    self.create_image(25, y + 24, image=photo, anchor="center")
+                path = self.paths[i]
+                name = os.path.basename(path)
+                if len(name) > 70:
+                    name = name[:67] + "…"
+                self.create_text(50, y + 7, text=name, anchor="nw", fill=c["text"],
+                                 font=(FONT, 9), width=max(80, self.cell_w - 64))
+                try:
+                    with Image.open(path) as raw:
+                        fmt = raw.format or "?"
+                    meta = f"{fmt}  ·  {format_size(os.path.getsize(path))}  ·  " \
+                           f"{datetime.datetime.fromtimestamp(os.path.getmtime(path)):%d/%m/%Y %H:%M}"
+                except Exception:
+                    meta = "—"
+                self.create_text(50, y + 28, text=meta, anchor="nw",
+                                 fill=c["subtext"], font=(FONT, 8))
+            return
+
         rows = (len(self.paths) + self.cols - 1) // self.cols
         self.configure(scrollregion=(0, 0, self.cols * self.cell_w,
                                      rows * self.cell_h + 10))
@@ -88,8 +151,12 @@ class ThumbnailGrid(tk.Canvas):
                              font=(FONT, 8), width=132)
 
     def _index_at(self, event):
+        y = self.canvasy(event.y)
+        if self.view_mode == "list":
+            row = int(y // self.cell_h)
+            return row if 0 <= row < len(self.paths) else -1
         col = self.canvasx(event.x) // self.cell_w
-        row = self.canvasy(event.y) // self.cell_h
+        row = y // self.cell_h
         if col < 0 or row < 0:
             return -1
         idx = row * self.cols + col
@@ -148,6 +215,10 @@ class FullscreenView(tk.Toplevel):
         self.canvas.pack(fill="both", expand=True)
         self.canvas.bind("<Button-1>", lambda e: self.next_image())
         self.canvas.bind("<Button-3>", lambda e: self.prev_image())
+        # La ventana aún no tiene tamaño cuando se crea: volver a ajustar en
+        # cada Configure evita que se muestre una imagen de 1x1 px (ventana
+        # negra) y mantiene el zoom correcto al redimensionar.
+        self.canvas.bind("<Configure>", self._on_canvas_configure)
 
         self.toolbar = tk.Frame(self, bg="#1C1C1C", padx=12, pady=8)
         self.toolbar.place(relx=0.5, y=14, anchor="n")
@@ -178,6 +249,11 @@ class FullscreenView(tk.Toplevel):
         self.bind("1", lambda e: self.actual_size())
         self.update_idletasks()
         self.load()
+        self.after(120, self.fit)
+
+    def _on_canvas_configure(self, _=None):
+        if self._base is not None and self.canvas.winfo_width() > 20:
+            self.fit()
 
     def _show_toolbar(self, _=None):
         self.toolbar.lift()
@@ -282,6 +358,11 @@ class Explorer(ttk.Frame):
         self.theme = app.theme
         self.paths: list[str] = []
         self.current = -1
+        self.folder = None
+        self.sort_key = "name"
+        self.sort_reverse = False
+        self.view_mode = "icons"
+        self.favorites = self._load_favorites()
         self._preview_photo = None
         self.build()
 
@@ -305,6 +386,27 @@ class Explorer(ttk.Frame):
             self.buttons[key] = b
             ToolTip(b, label)
 
+        ttk.Label(toolbar, text="Ver:", style="Sub.TLabel").pack(side="left", padx=(8, 2))
+        self.view_combo = ttk.Combobox(toolbar, values=["Iconos", "Detalles"],
+                                       state="readonly", width=9)
+        self.view_combo.current(0)
+        self.view_combo.pack(side="left", padx=(0, 8))
+        self.view_combo.bind("<<ComboboxSelected>>", self.on_view_mode)
+
+        ttk.Label(toolbar, text="Ordenar:", style="Sub.TLabel").pack(side="left", padx=(0, 2))
+        self.sort_combo = ttk.Combobox(toolbar,
+                                       values=["Nombre", "Fecha", "Tipo", "Tamaño"],
+                                       state="readonly", width=10)
+        self.sort_combo.current(0)
+        self.sort_combo.pack(side="left", padx=(0, 3))
+        self.sort_combo.bind("<<ComboboxSelected>>", self.on_sort_change)
+        self.sort_dir_btn = RoundedButton(toolbar, "↑", self.toggle_sort_dir,
+                                          width=30, height=30, theme=self.theme,
+                                          font_size=11)
+        self.sort_dir_btn.pack(side="left", padx=(0, 6))
+        self.buttons["sortdir"] = self.sort_dir_btn
+        ToolTip(self.sort_dir_btn, "Ascendente / descendente")
+
         ttk.Separator(self, orient="horizontal").pack(fill="x")
 
         panes = ttk.PanedWindow(self, orient="horizontal")
@@ -318,6 +420,9 @@ class Explorer(ttk.Frame):
         self._init_tree()
         self.tree.bind("<<TreeviewSelect>>", self.on_tree_select)
         self.tree.bind("<<TreeviewOpen>>", self.on_tree_open)
+        self.tree.bind("<Button-3>", self.on_tree_right_click)
+        self.tree.tag_configure("favorite", foreground=self.theme.c["accent"])
+        self.tree.tag_configure("favroot", foreground=self.theme.c["accent"])
         panes.add(left, weight=0)
 
         # --- Centro: miniaturas ---
@@ -360,6 +465,7 @@ class Explorer(ttk.Frame):
     # ---------- Árbol de carpetas ----------
     def _init_tree(self):
         self.tree.delete(*self.tree.get_children())
+        self._build_favorites_node()
         if os.name == "nt":
             import string
             for letter in string.ascii_uppercase:
@@ -370,6 +476,80 @@ class Explorer(ttk.Frame):
         else:
             node = self.tree.insert("", "end", text="/", values=("/",))
             self.tree.insert(node, "end", text="...", values=("",))
+
+    # ---------- Favoritos ----------
+    @staticmethod
+    def _favorites_file():
+        if getattr(sys, "frozen", False):
+            base = os.path.dirname(sys.executable)
+        else:
+            base = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(base, "fotosimple_favorites.json")
+
+    def _load_favorites(self) -> list[str]:
+        try:
+            with open(self._favorites_file(), "r", encoding="utf-8") as fh:
+                data = json.load(fh)
+            return [p for p in data if isinstance(p, str) and os.path.isdir(p)]
+        except Exception:
+            return []
+
+    def _save_favorites(self):
+        try:
+            with open(self._favorites_file(), "w", encoding="utf-8") as fh:
+                json.dump(self.favorites, fh, ensure_ascii=False, indent=2)
+        except Exception as exc:
+            self.set_status(f"No se pudieron guardar favoritos: {exc}")
+
+    def _build_favorites_node(self):
+        node = self.tree.insert("", "end", text="★ Favoritos",
+                                values=("",), tags=("favroot",))
+        for path in self.favorites:
+            if os.path.isdir(path):
+                name = os.path.basename(path.rstrip("\\/")) or path
+                self.tree.insert(node, "end", text=f"★  {name}",
+                                 values=(path,), tags=("favorite",))
+
+    def _refresh_favorites(self):
+        for item in list(self.tree.get_children()):
+            if self.tree.tag_has("favroot", item):
+                self.tree.delete(item)
+        self._build_favorites_node()
+
+    def on_tree_right_click(self, event):
+        item = self.tree.identify_row(event.y)
+        if not item:
+            return
+        tags = self.tree.item(item, "tags")
+        values = self.tree.item(item, "values")
+        path = values[0] if values else ""
+        if "dummy" in tags:
+            return
+        menu = tk.Menu(self, tearoff=0)
+        if "favorite" in tags and path:
+            menu.add_command(label="Quitar de favoritos",
+                             command=lambda p=path: self.toggle_favorite(p))
+        elif path:
+            menu.add_command(label="Añadir a favoritos",
+                             command=lambda p=path: self.toggle_favorite(p))
+        elif "favroot" in tags and self.folder:
+            name = os.path.basename(self.folder.rstrip("\\/")) or self.folder
+            menu.add_command(label=f"Añadir '{name}' a favoritos",
+                             command=lambda p=self.folder: self.toggle_favorite(p))
+        else:
+            return
+        menu.tk_popup(event.x_root, event.y_root)
+
+    def toggle_favorite(self, path):
+        if path in self.favorites:
+            self.favorites.remove(path)
+            action = "Eliminado de"
+        else:
+            self.favorites.append(path)
+            action = "Añadido a"
+        self._save_favorites()
+        self._refresh_favorites()
+        self.set_status(f"{action} favoritos: {path}")
 
     def on_tree_open(self, _=None):
         for item in list(self.tree.get_children()):
@@ -410,15 +590,64 @@ class Explorer(ttk.Frame):
         if path:
             self.load_folder(path)
 
+    # ---------- Orden y vista ----------
+    def _sort_key(self):
+        if self.sort_key == "date":
+            return lambda p: os.path.getmtime(p)
+        if self.sort_key == "type":
+            return lambda p: (os.path.splitext(p)[1].lower(), natural_key(os.path.basename(p)))
+        if self.sort_key == "size":
+            return lambda p: os.path.getsize(p)
+        return lambda p: natural_key(os.path.basename(p))
+
+    def _apply_sort(self, keep_selection=True):
+        selected_path = (self.paths[self.current]
+                         if keep_selection and 0 <= self.current < len(self.paths) else None)
+        try:
+            self.paths.sort(key=self._sort_key(), reverse=self.sort_reverse)
+        except OSError:
+            pass
+        self.grid.selected = -1
+        if selected_path in self.paths:
+            self.current = self.paths.index(selected_path)
+            self.grid.selected = self.current
+        else:
+            self.current = -1
+        self.grid.set_images(self.paths)
+        if self.current >= 0:
+            self.grid.selected = self.current
+            self.grid.redraw()
+        self.count_label.configure(text=f"{len(self.paths)} imágenes")
+        return selected_path
+
+    def on_sort_change(self, _=None):
+        labels = ["Nombre", "Fecha", "Tipo", "Tamaño"]
+        self.sort_key = ["name", "date", "type", "size"][max(0, labels.index(self.sort_combo.get()))]
+        self._apply_sort()
+        self.set_status(f"Ordenado por {self.sort_combo.get().lower()}")
+
+    def toggle_sort_dir(self):
+        self.sort_reverse = not self.sort_reverse
+        self.sort_dir_btn.set_text("↓" if self.sort_reverse else "↑")
+        self._apply_sort()
+
+    def on_view_mode(self, _=None):
+        self.view_mode = "list" if self.view_combo.get() == "Detalles" else "icons"
+        self.grid.set_view_mode(self.view_mode)
+        self._apply_sort(keep_selection=True)
+        self.set_status("Vista de detalles" if self.view_mode == "list" else "Vista de iconos")
+
     # ---------- Carga y selección ----------
     def load_folder(self, folder):
+        self.folder = folder
         self.paths = list_images(folder)
         self.current = -1
-        self.folder_label.configure(text=os.path.basename(folder) or folder)
+        self.folder_label.configure(text=os.path.basename(folder.rstrip("\\/")) or folder)
         self.count_label.configure(text=f"{len(self.paths)} imágenes")
-        self.grid.set_images(self.paths)
+        self._apply_sort(keep_selection=False)
         self._clear_preview()
         self.set_status(f"{len(self.paths)} imágenes en {folder}")
+        self.app.on_folder_changed(folder)
 
     def on_select(self, idx):
         self.current = idx
@@ -483,16 +712,20 @@ class Explorer(ttk.Frame):
         if not files:
             return
         self.paths = list(files)
+        self.folder = os.path.dirname(files[0]) if files else None
         self.folder_label.configure(text="Archivos seleccionados")
         self.count_label.configure(text=f"{len(self.paths)} imágenes")
-        self.grid.set_images(self.paths)
+        self.current = -1
+        self._apply_sort(keep_selection=False)
         if self.paths:
             self.on_select(0)
+        self.app.on_folder_changed(self.folder)
 
     def refresh(self):
-        if self.paths:
-            folder = os.path.dirname(self.paths[0])
-            self.load_folder(folder)
+        if self.folder and os.path.isdir(self.folder):
+            self.load_folder(self.folder)
+        elif self.paths:
+            self.load_folder(os.path.dirname(self.paths[0]))
         else:
             self.set_status("Abre una carpeta primero")
 
@@ -523,6 +756,8 @@ class Explorer(ttk.Frame):
         self.preview_bg.configure(bg=c["canvas"])
         self.preview_label.configure(bg=c["canvas"])
         self.props.configure(bg=c["surface"], fg=c["text"])
+        self.tree.tag_configure("favorite", foreground=c["accent"])
+        self.tree.tag_configure("favroot", foreground=c["accent"])
         for b in self.buttons.values():
             b.refresh_theme()
         self.grid.refresh_theme()

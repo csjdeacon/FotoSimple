@@ -19,7 +19,7 @@ from ui_common import (RoundedButton, ToolTip, apply_window_effects,
 from viewer import Explorer
 
 APP_NAME = "FotoSimple"
-VERSION = "1.0"
+VERSION = "1.1.0"
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -110,6 +110,9 @@ class App:
         herram.add_separator()
         herram.add_command(label="Rotar 90°", command=lambda: self.editor.transform(image_ops.rotate, 90))
         herram.add_command(label="Recortar", command=lambda: self.editor.toggle_crop())
+        herram.add_separator()
+        herram.add_command(label="Añadir texto...", command=lambda: self.editor.open_text_dialog())
+        herram.add_command(label="Líneas y flechas...", command=lambda: self.editor.open_line_dialog())
         ayuda = tk.Menu(menubar, tearoff=0)
         ayuda.add_command(label="Acerca de", command=self.about)
         menubar.add_cascade(label="Archivo", menu=archivo)
@@ -120,11 +123,12 @@ class App:
     def _build_topbar(self):
         bar = ttk.Frame(self.root, style="Toolbar.TFrame", padding=(14, 10))
         bar.pack(fill="x")
-        tk.Label(bar, text="◧", font=(FONT, 17, "bold"),
-                 bg=self.theme.c["surface"], fg=self.theme.c["accent"]).pack(side="left", padx=(0, 8))
+        self.brand_icon = tk.Label(bar, text="◧", font=(FONT, 17, "bold"),
+                                   bg=self.theme.c["surface"], fg=self.theme.c["accent"])
+        self.brand_icon.pack(side="left", padx=(0, 8))
         ttk.Label(bar, text=APP_NAME, style="Brand.TLabel").pack(side="left")
         ttk.Label(bar, text="  ·  Visor y editor sencillo", style="Sub.TLabel").pack(side="left")
-        self.theme_btn = RoundedButton(bar, "☀ Claro", self.toggle_theme, width=96,
+        self.theme_btn = RoundedButton(bar, "☾ Oscuro", self.toggle_theme, width=96,
                                        height=30, theme=self.theme, font_size=8)
         self.theme_btn.pack(side="right", padx=(6, 0))
         ToolTip(self.theme_btn, "Cambiar entre tema claro y oscuro")
@@ -140,6 +144,8 @@ class App:
 
     def _on_theme_changed(self):
         try:
+            c = self.theme.c
+            self.brand_icon.configure(bg=c["surface"], fg=c["accent"])
             self.explorer.refresh_theme()
             self.editor.refresh_theme()
             self.theme_btn.refresh_theme()
@@ -153,8 +159,20 @@ class App:
         self.footer_hint.configure(text=("Explora tus carpetas y pulsa dos veces una miniatura para ampliarla"
                                           if idx == 0 else
                                           "Ajustes en vivo · aplica para guardar en el historial"))
+        if idx == 1 and self.explorer.folder:
+            # Al entrar al editor, muestra por defecto las imágenes de la
+            # carpeta en la que estábamos navegando.
+            self.editor.sync_folder(self.explorer.folder)
+
+    def on_folder_changed(self, folder):
+        """Mantiene el editor sincronizado con la carpeta del explorador."""
+        if folder and hasattr(self, "editor"):
+            self.editor.sync_folder(folder)
 
     def open_editor(self, path: str):
+        if hasattr(self.explorer, "paths") and path in self.explorer.paths:
+            self.explorer.current = self.explorer.paths.index(path)
+            self.explorer.grid.selected = self.explorer.current
         self.notebook.select(1)
         self.editor.load_image(path)
 
