@@ -1,11 +1,3 @@
-# Generados por PyInstaller / Python
-build/
-__pycache__/
-*.py[cod]
-*.spec
-*.log
-
-# Entornos virtuales
-.venv/
-venv/
-ENV/
+# FotoSimple: se versiona todo el contenido del proyecto,
+# incluidos los artefactos generados por PyInstaller y Python.
+# No hay patrones de exclusión.
