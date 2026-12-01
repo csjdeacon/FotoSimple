@@ -2,6 +2,8 @@
 
 [![Repositorio](https://img.shields.io/badge/GitHub-FotoSimple-181717?logo=github)](https://github.com/csjdeacon/FotoSimple)
 
+![Captura de FotoSimple 1.0](screenshot.png)
+
 Visor y editor básico de imágenes para **Windows 11**, con una interfaz moderna y un flujo de trabajo deliberadamente sencillo.
 
 Es una **reimplementación limpia** inspirada en lo que hacía sencillo el antiguo *ACDSee 6 / ACD FotoCanvas 3* (2002-2004) instalado en `C:\Program Files (x86)\ACD Systems`. No usa código, recursos ni marcas de ACD Systems y no está afiliado a esa empresa.
