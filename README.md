@@ -1,0 +1,57 @@
+# FotoSimple 1.0
+
+Visor y editor básico de imágenes para **Windows 11**, con una interfaz moderna y un flujo de trabajo deliberadamente sencillo.
+
+Es una **reimplementación limpia** inspirada en lo que hacía sencillo el antiguo *ACDSee 6 / ACD FotoCanvas 3* (2002-2004) instalado en `C:\Program Files (x86)\ACD Systems`. No usa código, recursos ni marcas de ACD Systems y no está afiliado a esa empresa.
+
+## Qué incluye
+
+**Explorador**
+- Árbol de carpetas con expansión bajo demanda.
+- Cuadrícula de miniaturas con vista preliminar y propiedades.
+- Abrir carpeta o varios archivos, actualizar la lista.
+- Visor a pantalla completa: zoom (rueda, `+`/`-`), ajustar, tamaño real, navegación con flechas, rotar y abrir en el editor.
+- Presentación de diapositivas.
+- Temas claro y oscuro con esquinas redondeadas de Windows 11.
+
+**Editor**
+- Ajustes en vivo con vista previa no destructiva: brillo, contraste, gamma, saturación, tono, niveles y nitidez.
+- Exposición automática y color automático.
+- Geometría: rotar 90°/180°, voltear horizontal y verticalmente, recortar arrastrando, cambiar tamaño y tamaño del lienzo.
+- Efectos: sepia, blanco y negro, negativo, desenfoque, detección de bordes, relieve, lápiz, óleo, ruido, quitar ruido y patrón cruzado.
+- Deshacer/Rehacer (20 niveles).
+- Guardar / Guardar como JPG, PNG, BMP, GIF, TIFF y WEBP.
+
+## Ejecutar desde el código
+
+Requiere Python 3.10+ con Tkinter y Pillow:
+
+```bat
+python -m pip install -r requirements.txt
+python main.py
+```
+
+## Crear el ejecutable único
+
+```bat
+build.bat
+```
+
+Genera `dist\FotoSimple.exe`, un ejecutable portable que **no necesita instalar Python** ni runtime adicional. Para distribuir, basta copiar ese archivo.
+
+## Atajos
+
+| Tecla | Acción |
+|---|---|
+| `←` / `→` | Imagen anterior / siguiente (visor) |
+| `+` / `-` | Acercar / alejar |
+| `A` / `1` | Ajustar a pantalla / tamaño real |
+| `Esc` | Salir del visor |
+| Rueda del ratón | Zoom en el editor |
+| Botón central arrastrado | Desplazar imagen en el editor |
+
+## Notas
+
+- Los ajustes con deslizadores se calculan sobre una copia reducida mientras arrastras y se aplican a resolución completa al pulsar **Aplicar**.
+- Los cambios de efectos y geometría se aplican de forma inmediata y entran en el historial.
+- Los archivos originales nunca se sobrescriben salvo que uses **Guardar** sobre la misma ruta.

@@ -1,0 +1,11 @@
+# Generados por PyInstaller / Python
+build/
+__pycache__/
+*.py[cod]
+*.spec
+*.log
+
+# Entornos virtuales
+.venv/
+venv/
+ENV/
