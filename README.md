@@ -2,7 +2,7 @@
 
 [![Repositorio](https://img.shields.io/badge/GitHub-FotoSimple-181717?logo=github)](https://github.com/csjdeacon/FotoSimple)
 
-![Captura de FotoSimple](screenshot.png)
+![Captura de FotoSimple](Screenshot_1.png)
 
 Visor y editor básico de imágenes para **Windows 11**, con una interfaz moderna y un flujo de trabajo deliberadamente sencillo.
 
